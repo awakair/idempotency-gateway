@@ -15,5 +15,6 @@ func (s *healthService) HealthCheck(_ context.Context) error {
 }
 
 func (s *healthService) ReadinessCheck(ctx context.Context) error {
+	// Gateway will work without Redis. It also does not need an upstream service working.
 	return s.db.Ping(ctx)
 }
