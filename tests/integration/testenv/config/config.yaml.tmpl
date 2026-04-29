@@ -1,0 +1,33 @@
+http:
+    addr: ":8080"
+    upstream_url: "http://{{ .UpstreamHost }}:{{ .UpstreamPort }}"
+
+idempotency_service:
+    base_timeout: 30s
+    cache_ttl: 10m
+
+shutdown_timeout: 10s
+
+postgres:
+    host: "{{ .PostgresHost }}"
+    port: {{ .PostgresPort }}
+    user: "gateway"
+    password: "gateway"
+    dbname: "idempotency"
+    sslmode: "disable"
+
+redis:
+    addr: "{{ .RedisHost }}:{{ .RedisPort }}"
+
+telemetry:
+    service_name: "idempotency-gateway"
+    tracing:
+        exporter:
+            type: "noop"
+    metrics:
+        exporter:
+            type: "noop"
+    logging:
+        level: "warn"
+        exporter:
+            type: "stdout"
