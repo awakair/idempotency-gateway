@@ -20,10 +20,11 @@ import (
 	. "github.com/onsi/gomega"
 
 	"idempotency-gateway/tests/integration/testenv/config"
+	"idempotency-gateway/tests/integration/testenv/logconsumer"
 	"idempotency-gateway/tests/integration/testenv/rootdir"
 )
 
-var _ = Describe("Gateway environment", Ordered, func() {
+var _ = Describe("Idempotency gateway tests", func() {
 	var (
 		ctx       context.Context
 		cancel    context.CancelFunc
@@ -36,7 +37,7 @@ var _ = Describe("Gateway environment", Ordered, func() {
 		client    *resty.Client
 	)
 
-	BeforeAll(func() {
+	BeforeEach(func() {
 		ctx, cancel = context.WithTimeout(context.Background(), 10*time.Minute)
 
 		root := rootdir.Get()
@@ -121,6 +122,9 @@ var _ = Describe("Gateway environment", Ordered, func() {
 			Started: true,
 		})
 		Expect(err).NotTo(HaveOccurred(), "failed to run migrator container")
+		migratorState, err := migratorC.State(ctx)
+		Expect(err).NotTo(HaveOccurred(), "failed to get migrator container state")
+		Expect(migratorState.ExitCode).To(Equal(0), "migrator exited with non-zero exit code")
 
 		By("Starting gateway container")
 		gatewayC, err = testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
@@ -145,6 +149,9 @@ var _ = Describe("Gateway environment", Ordered, func() {
 				WaitingFor: wait.ForHTTP("/readyz").
 					WithPort("8080/tcp").
 					WithStartupTimeout(60 * time.Second),
+				LogConsumerCfg: &testcontainers.LogConsumerConfig{
+					Consumers: []testcontainers.LogConsumer{logconsumer.New("gateway", GinkgoWriter)},
+				},
 			},
 			Started: true,
 		})
@@ -160,7 +167,7 @@ var _ = Describe("Gateway environment", Ordered, func() {
 		client = resty.New().SetBaseURL(gatewayURL)
 	})
 
-	AfterAll(func() {
+	AfterEach(func() {
 		if gatewayC != nil {
 			Expect(gatewayC.Terminate(ctx)).To(Succeed())
 		}
@@ -201,5 +208,78 @@ var _ = Describe("Gateway environment", Ordered, func() {
 			g.Expect(err).NotTo(HaveOccurred())
 			g.Expect(resp.StatusCode()).To(BeNumerically(">=", http.StatusBadRequest))
 		}, 30*time.Second, 500*time.Millisecond).Should(Succeed())
+	})
+
+	It("forwards http requests to upstream", func() {
+		type response struct {
+			Count int `json:"count"`
+		}
+
+		var result response
+		resp, err := client.R().
+			SetContext(ctx).
+			SetBody(map[string]string{"key": "test"}).
+			SetResult(&result).
+			Post("/any/path")
+
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.StatusCode()).To(Equal(http.StatusOK))
+		Expect(result.Count).To(Equal(1))
+	})
+
+	It("does not deduplicate http requests without idempotency key", func() {
+		type response struct {
+			Count int `json:"count"`
+		}
+
+		var first response
+		resp, err := client.R().
+			SetContext(ctx).
+			SetBody(map[string]string{"key": "test"}).
+			SetResult(&first).
+			Post("/any/path")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.StatusCode()).To(Equal(http.StatusOK))
+
+		var second response
+		resp, err = client.R().
+			SetContext(ctx).
+			SetBody(map[string]string{"key": "test"}).
+			SetResult(&second).
+			Post("/any/path")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.StatusCode()).To(Equal(http.StatusOK))
+
+		Expect(first.Count).To(Equal(1))
+		Expect(second.Count).To(Equal(first.Count + 1))
+	})
+
+	It("deduplicates http requests with idempotency key", func() {
+		type response struct {
+			Count int `json:"count"`
+		}
+
+		var first response
+		resp, err := client.R().
+			SetContext(ctx).
+			SetHeader("Idempotency-Key", "my-key").
+			SetBody(map[string]string{"key": "test"}).
+			SetResult(&first).
+			Post("/any/path")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.StatusCode()).To(Equal(http.StatusOK))
+
+		var second response
+		resp, err = client.R().
+			SetContext(ctx).
+			SetHeader("Idempotency-Key", "my-key").
+			SetBody(map[string]string{"key": "test"}).
+			SetResult(&second).
+			Post("/any/path")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.StatusCode()).To(Equal(http.StatusOK))
+
+		Expect(first.Count).To(Equal(1))
+		Expect(second.Count).To(Equal(first.Count))
 	})
 })

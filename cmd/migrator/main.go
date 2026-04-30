@@ -29,7 +29,7 @@ func main() {
 	}
 
 	rootCmd.PersistentFlags().StringArrayVarP(&configPaths, "config", "c", nil, "path to config file (can be specified multiple times)")
-	rootCmd.PersistentFlags().StringVarP(&migrationsDir, "migrations-dir", "m", "internal/infrastructure/repository/postgres/migrations", "path to migrations directory")
+	rootCmd.PersistentFlags().StringVarP(&migrationsDir, "migrations-dir", "m", "migrations", "path to migrations directory")
 
 	rootCmd.AddCommand(
 		&cobra.Command{

@@ -91,10 +91,10 @@ func (r *repository) Update(ctx context.Context, record domain.Record) error {
 		SET
 			status   = $1,
 			response = $2,
-			version  = version + 1
+			version  = $5
 		WHERE namespace = $3
 		  AND name      = $4
-		  AND version   = $5
+		  AND version   = $5 - 1
 	`
 
 	tag, err := r.db.Exec(ctx, query,

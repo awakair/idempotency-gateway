@@ -12,5 +12,7 @@ RUN go build -o /migrator ./cmd/migrator
 FROM debian:bookworm-slim
 
 COPY --from=builder /migrator /migrator
+COPY --from=builder /app/internal/infrastructure/repository/postgres/migrations \
+     /migrations
 
 ENTRYPOINT ["/migrator"]
