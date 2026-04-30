@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/go-resty/resty/v2"
 	tcnetwork "github.com/testcontainers/testcontainers-go/network"
 
 	"github.com/testcontainers/testcontainers-go"
@@ -24,15 +25,15 @@ import (
 
 var _ = Describe("Gateway environment", Ordered, func() {
 	var (
-		ctx        context.Context
-		cancel     context.CancelFunc
-		net        *testcontainers.DockerNetwork
-		postgresC  *postgres.PostgresContainer
-		redisC     *redis.RedisContainer
-		upstreamC  testcontainers.Container
-		migratorC  testcontainers.Container
-		gatewayC   testcontainers.Container
-		gatewayURL string
+		ctx       context.Context
+		cancel    context.CancelFunc
+		net       *testcontainers.DockerNetwork
+		postgresC *postgres.PostgresContainer
+		redisC    *redis.RedisContainer
+		upstreamC testcontainers.Container
+		migratorC testcontainers.Container
+		gatewayC  testcontainers.Container
+		client    *resty.Client
 	)
 
 	BeforeAll(func() {
@@ -154,25 +155,51 @@ var _ = Describe("Gateway environment", Ordered, func() {
 		Expect(err).NotTo(HaveOccurred(), "failed to get gateway host")
 		gatewayPort, err := gatewayC.MappedPort(ctx, "8080")
 		Expect(err).NotTo(HaveOccurred(), "failed to get gateway port")
-		gatewayURL = fmt.Sprintf("http://%s:%s", gatewayHost, gatewayPort.Port())
+		gatewayURL := fmt.Sprintf("http://%s:%s", gatewayHost, gatewayPort.Port())
+
+		client = resty.New().SetBaseURL(gatewayURL)
 	})
 
 	AfterAll(func() {
-		for _, c := range []testcontainers.Container{gatewayC, migratorC, upstreamC, redisC, postgresC} {
-			if c != nil {
-				_ = c.Terminate(ctx)
-			}
+		if gatewayC != nil {
+			Expect(gatewayC.Terminate(ctx)).To(Succeed())
+		}
+		if migratorC != nil {
+			Expect(migratorC.Terminate(ctx)).To(Succeed())
+		}
+		if upstreamC != nil {
+			Expect(upstreamC.Terminate(ctx)).To(Succeed())
+		}
+		if redisC != nil {
+			Expect(redisC.Terminate(ctx)).To(Succeed())
+		}
+		if postgresC != nil {
+			Expect(postgresC.Terminate(ctx)).To(Succeed())
 		}
 		if net != nil {
-			_ = net.Remove(ctx)
+			Expect(net.Remove(ctx)).To(Succeed())
 		}
 		cancel()
 	})
 
 	It("has a running environment", func() {
-		resp, err := http.Get(gatewayURL + "/healthz")
+		resp, err := client.R().SetContext(ctx).Get("/healthz")
 		Expect(err).NotTo(HaveOccurred())
-		resp.Body.Close()
-		Expect(resp.StatusCode).To(Equal(http.StatusOK))
+		Expect(resp.StatusCode()).To(Equal(http.StatusOK))
+	})
+
+	It("monitors the availability of the database", func() {
+		resp, err := client.R().SetContext(ctx).Get("/readyz")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.StatusCode()).To(Equal(http.StatusOK))
+
+		Expect(postgresC.Terminate(ctx)).To(Succeed())
+		postgresC = nil
+
+		Eventually(func(g Gomega) {
+			resp, err := client.R().SetContext(ctx).Get("/readyz")
+			g.Expect(err).NotTo(HaveOccurred())
+			g.Expect(resp.StatusCode()).To(BeNumerically(">=", http.StatusBadRequest))
+		}, 30*time.Second, 500*time.Millisecond).Should(Succeed())
 	})
 })
