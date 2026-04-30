@@ -18,11 +18,14 @@ lock = threading.Lock()
 
 
 class Handler(BaseHTTPRequestHandler):
-    def _send_json(self, status: int, data: dict) -> None:
+    def _send_json(self, status: int, data: dict, extra_headers: dict | None = None) -> None:
         body = json.dumps(data).encode()
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
+        if extra_headers:
+            for k, v in extra_headers.items():
+                self.send_header(k, v)
         self.end_headers()
         self.wfile.write(body)
 
@@ -50,7 +53,11 @@ class Handler(BaseHTTPRequestHandler):
             counters[counter_key] = counters.get(counter_key, 0) + 1
             count = counters[counter_key]
 
-        self._send_json(200, {"count": count})
+        extra_headers = {}
+        for k, v in self.headers.items():
+            extra_headers[f"Repeated-{k}"] = v
+
+        self._send_json(200, {"count": count}, extra_headers)
 
 
 if __name__ == "__main__":
