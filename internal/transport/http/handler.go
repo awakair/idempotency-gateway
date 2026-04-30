@@ -81,7 +81,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	meta := domain.RequestMeta{
 		Key: domain.RequestKey{
-			Namespace: "http:" + r.Method + ":" + r.URL.Path,
+			Namespace: "http",
 			Name:      key,
 		},
 		Fingerprint: fingerprint,

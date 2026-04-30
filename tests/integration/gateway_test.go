@@ -292,4 +292,51 @@ var _ = Describe("Idempotency gateway tests", func() {
 		Expect(first.Count).To(Equal(1))
 		Expect(second.Count).To(Equal(first.Count))
 	})
+
+	It("does not allow different http requests with same idempotency-key", func() {
+		resp, err := client.R().
+			SetContext(ctx).
+			SetHeader("Idempotency-Key", "conflict-key").
+			SetHeader("X-Custom-Header", "original-value").
+			SetBody(map[string]string{"key": "original-body"}).
+			Post("/original/path")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.StatusCode()).To(Equal(http.StatusOK), "initial request should succeed")
+
+		resp, err = client.R().
+			SetContext(ctx).
+			SetHeader("Idempotency-Key", "conflict-key").
+			SetHeader("X-Custom-Header", "original-value").
+			SetBody(map[string]string{"key": "different-body"}).
+			Post("/original/path")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.StatusCode()).To(Equal(http.StatusUnprocessableEntity), "request with different body should be rejected")
+
+		resp, err = client.R().
+			SetContext(ctx).
+			SetHeader("Idempotency-Key", "conflict-key").
+			SetHeader("X-Custom-Header", "different-value").
+			SetBody(map[string]string{"key": "original-body"}).
+			Post("/original/path")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.StatusCode()).To(Equal(http.StatusUnprocessableEntity), "request with different header should be rejected")
+
+		resp, err = client.R().
+			SetContext(ctx).
+			SetHeader("Idempotency-Key", "conflict-key").
+			SetHeader("X-Custom-Header", "original-value").
+			SetBody(map[string]string{"key": "original-body"}).
+			Post("/different/path")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.StatusCode()).To(Equal(http.StatusUnprocessableEntity), "request with different URL path should be rejected")
+
+		resp, err = client.R().
+			SetContext(ctx).
+			SetHeader("Idempotency-Key", "conflict-key").
+			SetHeader("X-Custom-Header", "original-value").
+			SetBody(map[string]string{"key": "original-body"}).
+			Put("/original/path")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.StatusCode()).To(Equal(http.StatusUnprocessableEntity), "request with different HTTP method should be rejected")
+	})
 })
