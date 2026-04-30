@@ -206,10 +206,23 @@ var _ = DescribeTableSubtree("Idempotency gateway tests",
 			Expect(resp.StatusCode()).To(Equal(http.StatusOK))
 		})
 
-		It("monitors the availability of the database", func() {
+		It("reports readiness based on critical infrastructure only", func() {
 			resp, err := client.R().SetContext(ctx).Get("/readyz")
 			Expect(err).NotTo(HaveOccurred())
 			Expect(resp.StatusCode()).To(Equal(http.StatusOK))
+
+			if redisC != nil {
+				Expect(redisC.Terminate(ctx)).To(Succeed())
+				redisC = nil
+			}
+			Expect(upstreamC.Terminate(ctx)).To(Succeed())
+			upstreamC = nil
+
+			Consistently(func(g Gomega) {
+				resp, err := client.R().SetContext(ctx).Get("/readyz")
+				g.Expect(err).NotTo(HaveOccurred())
+				g.Expect(resp.StatusCode()).To(Equal(http.StatusOK))
+			}, 5*time.Second, 500*time.Millisecond).Should(Succeed())
 
 			Expect(postgresC.Terminate(ctx)).To(Succeed())
 			postgresC = nil
@@ -237,6 +250,7 @@ var _ = DescribeTableSubtree("Idempotency gateway tests",
 			Expect(err).NotTo(HaveOccurred())
 			Expect(resp.StatusCode()).To(Equal(http.StatusOK))
 			Expect(result.Count).To(Equal(1))
+			Expect(resp.Header().Get("X-Count")).To(Equal("1"))
 			Expect(resp.Header().Get("Repeated-X-Custom-Header")).To(Equal("custom-value"))
 		})
 
@@ -246,29 +260,31 @@ var _ = DescribeTableSubtree("Idempotency gateway tests",
 			}
 
 			var first response
-			resp, err := client.R().
+			firstResp, err := client.R().
 				SetContext(ctx).
 				SetHeader("X-Custom-Header", "custom-value-1").
 				SetBody(map[string]string{"key": "test"}).
 				SetResult(&first).
 				Post("/any/path")
 			Expect(err).NotTo(HaveOccurred())
-			Expect(resp.StatusCode()).To(Equal(http.StatusOK))
-			Expect(resp.Header().Get("Repeated-X-Custom-Header")).To(Equal("custom-value-1"))
+			Expect(firstResp.StatusCode()).To(Equal(http.StatusOK))
+			Expect(firstResp.Header().Get("Repeated-X-Custom-Header")).To(Equal("custom-value-1"))
 
 			var second response
-			resp, err = client.R().
+			secondResp, err := client.R().
 				SetContext(ctx).
 				SetHeader("X-Custom-Header", "custom-value-2").
 				SetBody(map[string]string{"key": "test"}).
 				SetResult(&second).
 				Post("/any/path")
 			Expect(err).NotTo(HaveOccurred())
-			Expect(resp.StatusCode()).To(Equal(http.StatusOK))
-			Expect(resp.Header().Get("Repeated-X-Custom-Header")).To(Equal("custom-value-2"))
+			Expect(secondResp.StatusCode()).To(Equal(http.StatusOK))
+			Expect(secondResp.Header().Get("Repeated-X-Custom-Header")).To(Equal("custom-value-2"))
 
 			Expect(first.Count).To(Equal(1))
+			Expect(firstResp.Header().Get("X-Count")).To(Equal("1"))
 			Expect(second.Count).To(Equal(first.Count + 1))
+			Expect(secondResp.Header().Get("X-Count")).To(Equal("2"))
 		})
 
 		It("deduplicates http requests with idempotency key", func() {
@@ -277,7 +293,7 @@ var _ = DescribeTableSubtree("Idempotency gateway tests",
 			}
 
 			var first response
-			resp, err := client.R().
+			firstResp, err := client.R().
 				SetContext(ctx).
 				SetHeader("Idempotency-Key", "my-key").
 				SetHeader("X-Custom-Header", "custom-value-1").
@@ -285,11 +301,11 @@ var _ = DescribeTableSubtree("Idempotency gateway tests",
 				SetResult(&first).
 				Post("/any/path")
 			Expect(err).NotTo(HaveOccurred())
-			Expect(resp.StatusCode()).To(Equal(http.StatusOK))
-			Expect(resp.Header().Get("Repeated-X-Custom-Header")).To(Equal("custom-value-1"))
+			Expect(firstResp.StatusCode()).To(Equal(http.StatusOK))
+			Expect(firstResp.Header().Get("Repeated-X-Custom-Header")).To(Equal("custom-value-1"))
 
 			var second response
-			resp, err = client.R().
+			secondResp, err := client.R().
 				SetContext(ctx).
 				SetHeader("Idempotency-Key", "my-key").
 				SetHeader("X-Custom-Header", "custom-value-1").
@@ -297,11 +313,73 @@ var _ = DescribeTableSubtree("Idempotency gateway tests",
 				SetResult(&second).
 				Post("/any/path")
 			Expect(err).NotTo(HaveOccurred())
-			Expect(resp.StatusCode()).To(Equal(http.StatusOK))
-			Expect(resp.Header().Get("Repeated-X-Custom-Header")).To(Equal("custom-value-1"))
+			Expect(secondResp.StatusCode()).To(Equal(http.StatusOK))
+			Expect(secondResp.Header().Get("Repeated-X-Custom-Header")).To(Equal("custom-value-1"))
 
 			Expect(first.Count).To(Equal(1))
+			Expect(firstResp.Header().Get("X-Count")).To(Equal("1"))
 			Expect(second.Count).To(Equal(first.Count))
+			Expect(secondResp.Header().Get("X-Count")).To(Equal("1"))
+		})
+
+		It("does not forward idempotency header to upstream", func() {
+			resp, err := client.R().
+				SetContext(ctx).
+				SetHeader("Idempotency-Key", "forwarding-check-key").
+				SetBody(map[string]string{"key": "test"}).
+				Post("/any/path")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.StatusCode()).To(Equal(http.StatusOK))
+
+			Expect(resp.Header().Get("Repeated-Idempotency-Key")).To(BeEmpty())
+		})
+
+		It("does not store state in memory", func() {
+			type response struct {
+				Count int `json:"count"`
+			}
+
+			var first response
+			firstResp, err := client.R().
+				SetContext(ctx).
+				SetHeader("Idempotency-Key", "restart-key").
+				SetHeader("X-Custom-Header", "custom-value").
+				SetBody(map[string]string{"key": "test"}).
+				SetResult(&first).
+				Post("/any/path")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(firstResp.StatusCode()).To(Equal(http.StatusOK))
+			Expect(first.Count).To(Equal(1))
+			Expect(firstResp.Header().Get("X-Count")).To(Equal("1"))
+
+			Expect(gatewayC.Stop(ctx, nil)).To(Succeed())
+			Expect(gatewayC.Start(ctx)).To(Succeed())
+
+			gatewayHost, err := gatewayC.Host(ctx)
+			Expect(err).NotTo(HaveOccurred())
+			gatewayPort, err := gatewayC.MappedPort(ctx, "8080")
+			Expect(err).NotTo(HaveOccurred())
+			gatewayURL := fmt.Sprintf("http://%s:%s", gatewayHost, gatewayPort.Port())
+			client = resty.New().SetBaseURL(gatewayURL)
+
+			Eventually(func(g Gomega) {
+				resp, err := client.R().SetContext(ctx).Get("/readyz")
+				g.Expect(err).NotTo(HaveOccurred())
+				g.Expect(resp.StatusCode()).To(Equal(http.StatusOK))
+			}, 30*time.Second, 500*time.Millisecond).Should(Succeed())
+
+			var second response
+			secondResp, err := client.R().
+				SetContext(ctx).
+				SetHeader("Idempotency-Key", "restart-key").
+				SetHeader("X-Custom-Header", "custom-value").
+				SetBody(map[string]string{"key": "test"}).
+				SetResult(&second).
+				Post("/any/path")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(secondResp.StatusCode()).To(Equal(http.StatusOK))
+			Expect(second.Count).To(Equal(first.Count))
+			Expect(secondResp.Header().Get("X-Count")).To(Equal("1"))
 		})
 
 		It("does not allow different http requests with same idempotency-key", func() {

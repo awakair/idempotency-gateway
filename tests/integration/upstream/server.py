@@ -53,7 +53,7 @@ class Handler(BaseHTTPRequestHandler):
             counters[counter_key] = counters.get(counter_key, 0) + 1
             count = counters[counter_key]
 
-        extra_headers = {}
+        extra_headers = {"X-Count": f"{count}"}
         for k, v in self.headers.items():
             extra_headers[f"Repeated-{k}"] = v
 
