@@ -427,6 +427,28 @@ var _ = DescribeTableSubtree("Idempotency gateway tests",
 				Put("/original/path")
 			Expect(err).NotTo(HaveOccurred())
 			Expect(resp.StatusCode()).To(Equal(http.StatusUnprocessableEntity), "request with different HTTP method should be rejected")
+
+			resp, err = client.R().
+				SetContext(ctx).
+				SetHeader("Idempotency-Key", "conflict-key").
+				SetHeader("X-Custom-Header", "original-value").
+				SetBody(map[string]string{"key": "original-body"}).
+				Post("/original/path?query=different")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.StatusCode()).To(Equal(http.StatusUnprocessableEntity), "request with different query parameters should be rejected")
+		})
+
+		It("returns bad gateway when upstream is down", func() {
+			Expect(upstreamC.Terminate(ctx)).To(Succeed())
+			upstreamC = nil
+
+			resp, err := client.R().
+				SetContext(ctx).
+				SetHeader("Idempotency-Key", "upstream-down-key").
+				SetBody(map[string]string{"key": "test"}).
+				Post("/any/path")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.StatusCode()).To(Equal(http.StatusBadGateway))
 		})
 	},
 	Entry("with alive redis", redisMode{killRedis: false}),
