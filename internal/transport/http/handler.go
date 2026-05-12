@@ -9,12 +9,9 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
-	"net/http/httputil"
-	"net/url"
 	"sort"
 
 	"idempotency-gateway/internal/domain"
-	"idempotency-gateway/pkg/tracing"
 
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
@@ -25,21 +22,19 @@ const headerIdempotencyKey = "Idempotency-Key"
 
 var tracer = otel.Tracer("idempotency-gateway/transport/http")
 
-type Handler struct {
+type proxy interface {
+	ServeHTTP(http.ResponseWriter, *http.Request)
+}
+
+type handler struct {
 	idempotencyService idempotencyService
 	healthService      healthService
-	proxy              *httputil.ReverseProxy
+	proxy              proxy
 	logger             *slog.Logger
 }
 
-func NewHandler(service idempotencyService, health healthService, upstream *url.URL, logger *slog.Logger) *Handler {
-	proxy := httputil.NewSingleHostReverseProxy(upstream)
-	defaultDirector := proxy.Director
-	proxy.Director = func(r *http.Request) {
-		defaultDirector(r)
-		r.Header.Del(headerIdempotencyKey)
-	}
-	return &Handler{
+func NewHandler(service idempotencyService, health healthService, proxy proxy, logger *slog.Logger) *handler {
+	return &handler{
 		idempotencyService: service,
 		healthService:      health,
 		proxy:              proxy,
@@ -47,7 +42,7 @@ func NewHandler(service idempotencyService, health healthService, upstream *url.
 	}
 }
 
-func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	ctx, span := tracer.Start(r.Context(), "ServeHTTP", trace.WithAttributes(
 		attribute.String("http.method", r.Method),
 		attribute.String("http.path", r.URL.Path),
@@ -72,8 +67,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
+		span.RecordError(err)
 		h.logger.ErrorContext(ctx, "failed to read request body", "error", err)
-		http.Error(w, "internal server error", http.StatusInternalServerError)
+		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
 		return
 	}
 
@@ -95,37 +91,46 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	})
 
 	if err != nil {
-		var statusCode int
+		statusCode := http.StatusInternalServerError
+		errorText := http.StatusText(statusCode)
 		switch {
 		case errors.Is(err, domain.ErrFingerprintMismatch):
 			statusCode = http.StatusUnprocessableEntity
+			errorText = "Fingerprint Mismatch"
 		case errors.Is(err, domain.ErrRequestFailed):
 			statusCode = http.StatusBadGateway
+			errorText = http.StatusText(statusCode)
 		default:
-			h.logger.ErrorContext(ctx, "idempotency service execute error", "error", err)
-			statusCode = http.StatusInternalServerError
+			h.logger.ErrorContext(ctx, "unknown idempotency service execute error", "error", err)
 		}
-		tracing.EndSpan(span, err)
-		http.Error(w, err.Error(), statusCode)
+
+		span.RecordError(err)
+		http.Error(w, errorText, statusCode)
 		return
 	}
 
 	if err := deserializeResponse(response, w); err != nil {
+		span.RecordError(err)
 		h.logger.ErrorContext(ctx, "failed to write cached response", "error", err)
+		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
 	}
 }
 
-func (h *Handler) handleHealthCheck(w http.ResponseWriter, r *http.Request) {
+func (h *handler) handleHealthCheck(w http.ResponseWriter, r *http.Request) {
 	if err := h.healthService.HealthCheck(r.Context()); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		trace.SpanFromContext(r.Context()).RecordError(err)
+		h.logger.ErrorContext(r.Context(), "health check failed", "error", err)
+		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
 		return
 	}
 	w.WriteHeader(http.StatusOK)
 }
 
-func (h *Handler) handleReadinessCheck(w http.ResponseWriter, r *http.Request) {
+func (h *handler) handleReadinessCheck(w http.ResponseWriter, r *http.Request) {
 	if err := h.healthService.ReadinessCheck(r.Context()); err != nil {
-		http.Error(w, err.Error(), http.StatusServiceUnavailable)
+		trace.SpanFromContext(r.Context()).RecordError(err)
+		h.logger.ErrorContext(r.Context(), "readiness check failed", "error", err)
+		http.Error(w, http.StatusText(http.StatusServiceUnavailable), http.StatusServiceUnavailable)
 		return
 	}
 	w.WriteHeader(http.StatusOK)

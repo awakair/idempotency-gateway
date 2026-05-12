@@ -72,7 +72,12 @@ func (a *App) Run(ctx context.Context) error {
 		return fmt.Errorf("parse upstream url: %w", err)
 	}
 
-	handler := transporthttp.NewHandler(decorated, health, upstreamURL, tel.Logger)
+	handler := transporthttp.NewHandler(
+		decorated,
+		health,
+		transporthttp.NewSingleHostReverseProxy(upstreamURL),
+		tel.Logger,
+	)
 
 	server := &http.Server{
 		Addr:    cfg.HTTP.Addr,

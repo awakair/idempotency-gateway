@@ -11,9 +11,10 @@ import (
 )
 
 type responseRecorder struct {
-	code   int
-	header http.Header
-	body   bytes.Buffer
+	code        int
+	header      http.Header
+	body        bytes.Buffer
+	wroteHeader bool
 }
 
 func newResponseRecorder() *responseRecorder {
@@ -32,7 +33,12 @@ func (r *responseRecorder) Write(b []byte) (int, error) {
 }
 
 func (r *responseRecorder) WriteHeader(code int) {
+	// same behavior as http.ResponseWriter
+	if r.wroteHeader {
+		return
+	}
 	r.code = code
+	r.wroteHeader = true
 }
 
 func serializeResponse(rec *responseRecorder) (domain.Response, error) {
