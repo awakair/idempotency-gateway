@@ -28,14 +28,15 @@ func (d *metricsDecorator) Execute(ctx context.Context, meta domain.RequestMeta,
 
 	response, err := d.inner.Execute(ctx, meta, wrappedAction)
 
+	if err != nil {
+		d.metrics.RecordError(ctx, meta.Key.Namespace, err)
+		return response, err
+	}
+
 	if actionCalled {
 		d.metrics.RecordMiss(ctx, meta.Key.Namespace)
 	} else {
 		d.metrics.RecordHit(ctx, meta.Key.Namespace)
-	}
-
-	if err != nil {
-		d.metrics.RecordError(ctx, meta.Key.Namespace, err)
 	}
 
 	return response, err
