@@ -1,4 +1,4 @@
-package integration_test
+package acceptance_test
 
 import (
 	"bytes"
@@ -19,9 +19,9 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
-	"idempotency-gateway/tests/integration/testenv/config"
-	"idempotency-gateway/tests/integration/testenv/logconsumer"
-	"idempotency-gateway/tests/integration/testenv/rootdir"
+	"idempotency-gateway/tests/acceptance/testenv/config"
+	"idempotency-gateway/tests/acceptance/testenv/logconsumer"
+	"idempotency-gateway/tests/acceptance/testenv/rootdir"
 )
 
 type redisMode struct {
@@ -82,7 +82,7 @@ var _ = DescribeTableSubtree("Idempotency gateway tests",
 			upstreamC, err = testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
 				ContainerRequest: testcontainers.ContainerRequest{
 					FromDockerfile: testcontainers.FromDockerfile{
-						Context:    filepath.Join(root, "tests", "integration", "upstream"),
+						Context:    filepath.Join(root, "tests", "acceptance", "upstream"),
 						Dockerfile: "Dockerfile",
 					},
 					ExposedPorts: []string{"8000/tcp"},
