@@ -133,13 +133,13 @@ func (s *idempotencyService) waitOrExpire(ctx context.Context, record domain.Rec
 	timer := s.clock.NewTimer(s.baseTimeout*2 - s.clock.Since(record.CreatedAt))
 	defer timer.Stop()
 
-	record, ok, err := s.cache.Get(ctx, record.Meta.Key)
+	cached, ok, err := s.cache.Get(ctx, record.Meta.Key)
 	if err != nil {
-		return domain.Record{}, fmt.Errorf("get record: %w", err)
+		s.logger.ErrorContext(ctx, "failed to get from cache", "error", err, "namespace", record.Meta.Key.Namespace, "key", record.Meta.Key.Name)
 	}
 	// subscribed after sending of notification
-	if ok && record.Status != domain.StatusInProgress {
-		return record, nil
+	if ok && cached.Status != domain.StatusInProgress {
+		return cached, nil
 	}
 
 	select {
