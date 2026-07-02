@@ -1,6 +1,6 @@
 //go:build unit
 
-package http_test
+package idempotencyservice_test
 
 import (
 	"context"
@@ -14,7 +14,7 @@ import (
 	"testing/iotest"
 
 	"idempotency-gateway/internal/domain"
-	httptransport "idempotency-gateway/internal/transport/http"
+	httptransport "idempotency-gateway/internal/transport/http/idempotency-service"
 
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
@@ -36,7 +36,7 @@ func TestHandlerWithoutIdempotencyKeyProxiesRequest(t *testing.T) {
 		require.NoError(t, err)
 	})
 
-	handler := httptransport.NewHandler(nil, nil, proxy, logger)
+	handler := httptransport.NewHandler(nil, proxy, logger)
 	req := httptest.NewRequest(http.MethodPost, "/payments?foo=bar", strings.NewReader("request-body"))
 	rec := httptest.NewRecorder()
 
@@ -67,7 +67,7 @@ func TestHandlerIdempotency(t *testing.T) {
 		proxy := NewMockproxy(ctrl)
 		proxy.EXPECT().ServeHTTP(gomock.Any(), gomock.Any()).Times(0)
 
-		handler := httptransport.NewHandler(idempotencyService, nil, proxy, logger)
+		handler := httptransport.NewHandler(idempotencyService, proxy, logger)
 		req := httptest.NewRequest(http.MethodPost, "/payments?foo=bar", strings.NewReader("request-body"))
 		req.Header.Set("Idempotency-Key", "same-key")
 		rec := httptest.NewRecorder()
@@ -116,7 +116,7 @@ func TestHandlerIdempotency(t *testing.T) {
 			},
 		).Times(1)
 
-		handler := httptransport.NewHandler(idempotencyService, nil, proxy, logger)
+		handler := httptransport.NewHandler(idempotencyService, proxy, logger)
 
 		firstReq := httptest.NewRequest(http.MethodPost, "/payments?foo=bar", strings.NewReader("request-body"))
 		firstReq.Header.Set("Idempotency-Key", "same-key")
@@ -160,7 +160,7 @@ func TestHandlerIdempotency(t *testing.T) {
 		proxy := NewMockproxy(ctrl)
 		proxy.EXPECT().ServeHTTP(gomock.Any(), gomock.Any()).Times(0)
 
-		handler := httptransport.NewHandler(idempotencyService, nil, proxy, logger)
+		handler := httptransport.NewHandler(idempotencyService, proxy, logger)
 
 		requests := []*http.Request{
 			httptest.NewRequest(http.MethodPost, "/payments?foo=bar", strings.NewReader("request-body")),
@@ -248,7 +248,7 @@ func TestHandlerIdempotency(t *testing.T) {
 				proxy := NewMockproxy(ctrl)
 				proxy.EXPECT().ServeHTTP(gomock.Any(), gomock.Any()).Times(0)
 
-				handler := httptransport.NewHandler(idempotencyService, nil, proxy, logger)
+				handler := httptransport.NewHandler(idempotencyService, proxy, logger)
 				req := httptest.NewRequest(http.MethodPost, "/payments?foo=bar", strings.NewReader("request-body"))
 				req.Header.Set("Idempotency-Key", "same-key")
 				rec := httptest.NewRecorder()
@@ -278,7 +278,7 @@ func TestHandlerIdempotency(t *testing.T) {
 		proxy := NewMockproxy(ctrl)
 		proxy.EXPECT().ServeHTTP(gomock.Any(), gomock.Any()).Times(0)
 
-		handler := httptransport.NewHandler(idempotencyService, nil, proxy, logger)
+		handler := httptransport.NewHandler(idempotencyService, proxy, logger)
 		req := httptest.NewRequest(http.MethodPost, "/payments?foo=bar", strings.NewReader("request-body"))
 		req.Header.Set("Idempotency-Key", "same-key")
 		rec := httptest.NewRecorder()
@@ -304,7 +304,7 @@ func TestHandlerIdempotency(t *testing.T) {
 		proxy := NewMockproxy(ctrl)
 		proxy.EXPECT().ServeHTTP(gomock.Any(), gomock.Any()).Times(0)
 
-		handler := httptransport.NewHandler(idempotencyService, nil, proxy, logger)
+		handler := httptransport.NewHandler(idempotencyService, proxy, logger)
 		req := httptest.NewRequest(http.MethodPost, "/payments?foo=bar", nil)
 		req.Header.Set("Idempotency-Key", "same-key")
 		req.Body = io.NopCloser(iotest.ErrReader(errors.New("read body failed")))
@@ -319,103 +319,5 @@ func TestHandlerIdempotency(t *testing.T) {
 		body, err := io.ReadAll(resp.Body)
 		require.NoError(t, err)
 		require.Equal(t, "Internal Server Error\n", string(body))
-	})
-}
-
-func TestHandlerHealthEndpoints(t *testing.T) {
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-
-	t.Run("healthz returns 200 when health check succeeds", func(t *testing.T) {
-		ctrl := gomock.NewController(t)
-		defer ctrl.Finish()
-
-		idempotencyService := NewMockidempotencyService(ctrl)
-		healthService := NewMockhealthService(ctrl)
-		healthService.EXPECT().HealthCheck(gomock.Any()).Return(nil)
-
-		handler := httptransport.NewHandler(idempotencyService, healthService, nil, logger)
-		req := httptest.NewRequest(http.MethodGet, "/healthz", nil)
-		rec := httptest.NewRecorder()
-
-		handler.ServeHTTP(rec, req)
-
-		resp := rec.Result()
-		defer resp.Body.Close()
-
-		require.Equal(t, http.StatusOK, resp.StatusCode)
-		body, err := io.ReadAll(resp.Body)
-		require.NoError(t, err)
-		require.Empty(t, body)
-	})
-
-	t.Run("healthz returns 500 when health check fails", func(t *testing.T) {
-		ctrl := gomock.NewController(t)
-		defer ctrl.Finish()
-
-		expectedErr := errors.New("health check failed")
-		idempotencyService := NewMockidempotencyService(ctrl)
-		healthService := NewMockhealthService(ctrl)
-		healthService.EXPECT().HealthCheck(gomock.Any()).Return(expectedErr)
-
-		handler := httptransport.NewHandler(idempotencyService, healthService, nil, logger)
-		req := httptest.NewRequest(http.MethodGet, "/healthz", nil)
-		rec := httptest.NewRecorder()
-
-		handler.ServeHTTP(rec, req)
-
-		resp := rec.Result()
-		defer resp.Body.Close()
-
-		require.Equal(t, http.StatusInternalServerError, resp.StatusCode)
-		body, err := io.ReadAll(resp.Body)
-		require.NoError(t, err)
-		require.Equal(t, "Internal Server Error\n", string(body))
-	})
-
-	t.Run("readyz returns 200 when readiness check succeeds", func(t *testing.T) {
-		ctrl := gomock.NewController(t)
-		defer ctrl.Finish()
-
-		idempotencyService := NewMockidempotencyService(ctrl)
-		healthService := NewMockhealthService(ctrl)
-		healthService.EXPECT().ReadinessCheck(gomock.Any()).Return(nil)
-
-		handler := httptransport.NewHandler(idempotencyService, healthService, nil, logger)
-		req := httptest.NewRequest(http.MethodGet, "/readyz", nil)
-		rec := httptest.NewRecorder()
-
-		handler.ServeHTTP(rec, req)
-
-		resp := rec.Result()
-		defer resp.Body.Close()
-
-		require.Equal(t, http.StatusOK, resp.StatusCode)
-		body, err := io.ReadAll(resp.Body)
-		require.NoError(t, err)
-		require.Empty(t, body)
-	})
-
-	t.Run("readyz returns 503 when readiness check fails", func(t *testing.T) {
-		ctrl := gomock.NewController(t)
-		defer ctrl.Finish()
-
-		expectedErr := errors.New("database unavailable")
-		idempotencyService := NewMockidempotencyService(ctrl)
-		healthService := NewMockhealthService(ctrl)
-		healthService.EXPECT().ReadinessCheck(gomock.Any()).Return(expectedErr)
-
-		handler := httptransport.NewHandler(idempotencyService, healthService, nil, logger)
-		req := httptest.NewRequest(http.MethodGet, "/readyz", nil)
-		rec := httptest.NewRecorder()
-
-		handler.ServeHTTP(rec, req)
-
-		resp := rec.Result()
-		defer resp.Body.Close()
-
-		require.Equal(t, http.StatusServiceUnavailable, resp.StatusCode)
-		body, err := io.ReadAll(resp.Body)
-		require.NoError(t, err)
-		require.Equal(t, "Service Unavailable\n", string(body))
 	})
 }

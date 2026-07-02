@@ -1,4 +1,4 @@
-package http
+package idempotencyservice
 
 import (
 	"bytes"
@@ -20,7 +20,7 @@ import (
 
 const headerIdempotencyKey = "Idempotency-Key"
 
-var tracer = otel.Tracer("idempotency-gateway/transport/http")
+var tracer = otel.Tracer("idempotency-gateway/transport/http/idempotency-service")
 
 type proxy interface {
 	ServeHTTP(http.ResponseWriter, *http.Request)
@@ -28,15 +28,13 @@ type proxy interface {
 
 type handler struct {
 	idempotencyService idempotencyService
-	healthService      healthService
 	proxy              proxy
 	logger             *slog.Logger
 }
 
-func NewHandler(service idempotencyService, health healthService, proxy proxy, logger *slog.Logger) *handler {
+func NewHandler(service idempotencyService, proxy proxy, logger *slog.Logger) *handler {
 	return &handler{
 		idempotencyService: service,
-		healthService:      health,
 		proxy:              proxy,
 		logger:             logger,
 	}
@@ -49,15 +47,6 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	))
 	defer span.End()
 	r = r.WithContext(ctx)
-
-	switch r.URL.Path {
-	case "/healthz":
-		h.handleHealthCheck(w, r)
-		return
-	case "/readyz":
-		h.handleReadinessCheck(w, r)
-		return
-	}
 
 	key := r.Header.Get(headerIdempotencyKey)
 	if key == "" {
@@ -114,26 +103,6 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.logger.ErrorContext(ctx, "failed to write cached response", "error", err)
 		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
 	}
-}
-
-func (h *handler) handleHealthCheck(w http.ResponseWriter, r *http.Request) {
-	if err := h.healthService.HealthCheck(r.Context()); err != nil {
-		trace.SpanFromContext(r.Context()).RecordError(err)
-		h.logger.ErrorContext(r.Context(), "health check failed", "error", err)
-		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
-		return
-	}
-	w.WriteHeader(http.StatusOK)
-}
-
-func (h *handler) handleReadinessCheck(w http.ResponseWriter, r *http.Request) {
-	if err := h.healthService.ReadinessCheck(r.Context()); err != nil {
-		trace.SpanFromContext(r.Context()).RecordError(err)
-		h.logger.ErrorContext(r.Context(), "readiness check failed", "error", err)
-		http.Error(w, http.StatusText(http.StatusServiceUnavailable), http.StatusServiceUnavailable)
-		return
-	}
-	w.WriteHeader(http.StatusOK)
 }
 
 func fingerprintRequest(r *http.Request, body []byte) string {

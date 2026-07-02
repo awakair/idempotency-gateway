@@ -34,12 +34,14 @@ func (c Config) Validate() error {
 
 type HTTPConfig struct {
 	Addr        string `yaml:"addr"`
+	HealthAddr  string `yaml:"health_addr"`
 	UpstreamURL string `yaml:"upstream_url"`
 }
 
 func (h HTTPConfig) Validate() error {
 	return validation.ValidateStruct(&h,
 		validation.Field(&h.Addr, validation.Required),
+		validation.Field(&h.HealthAddr, validation.Required),
 		validation.Field(&h.UpstreamURL, validation.Required),
 	)
 }

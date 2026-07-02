@@ -40,8 +40,9 @@ var _ = DescribeTableSubtree("Idempotency gateway tests",
 			redisC    *redis.RedisContainer
 			upstreamC testcontainers.Container
 			migratorC testcontainers.Container
-			gatewayC  testcontainers.Container
-			client    *resty.Client
+			gatewayC     testcontainers.Container
+			client       *resty.Client
+			healthClient *resty.Client
 		)
 
 		BeforeEach(func() {
@@ -140,7 +141,7 @@ var _ = DescribeTableSubtree("Idempotency gateway tests",
 						Context:    root,
 						Dockerfile: "package/gateway/Dockerfile",
 					},
-					ExposedPorts: []string{"8080/tcp"},
+					ExposedPorts: []string{"8080/tcp", "8081/tcp"},
 					Networks:     []string{net.Name},
 					NetworkAliases: map[string][]string{
 						net.Name: {"gateway"},
@@ -154,7 +155,7 @@ var _ = DescribeTableSubtree("Idempotency gateway tests",
 					},
 					Cmd: []string{"--config", "/config.yaml"},
 					WaitingFor: wait.ForHTTP("/readyz").
-						WithPort("8080/tcp").
+						WithPort("8081/tcp").
 						WithStartupTimeout(60 * time.Second),
 					LogConsumerCfg: &testcontainers.LogConsumerConfig{
 						Consumers: []testcontainers.LogConsumer{logconsumer.New("gateway", GinkgoWriter)},
@@ -178,6 +179,12 @@ var _ = DescribeTableSubtree("Idempotency gateway tests",
 			gatewayURL := fmt.Sprintf("http://%s:%s", gatewayHost, gatewayPort.Port())
 
 			client = resty.New().SetBaseURL(gatewayURL)
+
+			gatewayHealthPort, err := gatewayC.MappedPort(ctx, "8081")
+			Expect(err).NotTo(HaveOccurred(), "failed to get gateway health port")
+			gatewayHealthURL := fmt.Sprintf("http://%s:%s", gatewayHost, gatewayHealthPort.Port())
+
+			healthClient = resty.New().SetBaseURL(gatewayHealthURL)
 		})
 
 		AfterEach(func() {
@@ -203,13 +210,13 @@ var _ = DescribeTableSubtree("Idempotency gateway tests",
 		})
 
 		It("has a running environment", func() {
-			resp, err := client.R().SetContext(ctx).Get("/healthz")
+			resp, err := healthClient.R().SetContext(ctx).Get("/healthz")
 			Expect(err).NotTo(HaveOccurred())
 			Expect(resp.StatusCode()).To(Equal(http.StatusOK))
 		})
 
 		It("reports readiness based on critical infrastructure only", func() {
-			resp, err := client.R().SetContext(ctx).Get("/readyz")
+			resp, err := healthClient.R().SetContext(ctx).Get("/readyz")
 			Expect(err).NotTo(HaveOccurred())
 			Expect(resp.StatusCode()).To(Equal(http.StatusOK))
 
@@ -221,7 +228,7 @@ var _ = DescribeTableSubtree("Idempotency gateway tests",
 			upstreamC = nil
 
 			Consistently(func(g Gomega) {
-				resp, err := client.R().SetContext(ctx).Get("/readyz")
+				resp, err := healthClient.R().SetContext(ctx).Get("/readyz")
 				g.Expect(err).NotTo(HaveOccurred())
 				g.Expect(resp.StatusCode()).To(Equal(http.StatusOK))
 			}, 5*time.Second, 500*time.Millisecond).Should(Succeed())
@@ -230,7 +237,7 @@ var _ = DescribeTableSubtree("Idempotency gateway tests",
 			postgresC = nil
 
 			Eventually(func(g Gomega) {
-				resp, err := client.R().SetContext(ctx).Get("/readyz")
+				resp, err := healthClient.R().SetContext(ctx).Get("/readyz")
 				g.Expect(err).NotTo(HaveOccurred())
 				g.Expect(resp.StatusCode()).To(BeNumerically(">=", http.StatusBadRequest))
 			}, 30*time.Second, 500*time.Millisecond).Should(Succeed())
@@ -364,8 +371,13 @@ var _ = DescribeTableSubtree("Idempotency gateway tests",
 			gatewayURL := fmt.Sprintf("http://%s:%s", gatewayHost, gatewayPort.Port())
 			client = resty.New().SetBaseURL(gatewayURL)
 
+			gatewayHealthPort, err := gatewayC.MappedPort(ctx, "8081")
+			Expect(err).NotTo(HaveOccurred())
+			gatewayHealthURL := fmt.Sprintf("http://%s:%s", gatewayHost, gatewayHealthPort.Port())
+			healthClient = resty.New().SetBaseURL(gatewayHealthURL)
+
 			Eventually(func(g Gomega) {
-				resp, err := client.R().SetContext(ctx).Get("/readyz")
+				resp, err := healthClient.R().SetContext(ctx).Get("/readyz")
 				g.Expect(err).NotTo(HaveOccurred())
 				g.Expect(resp.StatusCode()).To(Equal(http.StatusOK))
 			}, 30*time.Second, 500*time.Millisecond).Should(Succeed())

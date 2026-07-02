@@ -1,4 +1,4 @@
-package http
+package idempotencyservice
 
 import (
 	"net/http"

@@ -41,6 +41,7 @@ func TestLoadConfig(t *testing.T) {
 		require.Equal(t, config.Config{
 			HTTP: config.HTTPConfig{
 				Addr:        ":9090",
+				HealthAddr:  ":8081",
 				UpstreamURL: "http://upstream-1:8000",
 			},
 			IdempotencyService: config.IdempotencyServiceConfig{

@@ -14,7 +14,8 @@ import (
 	otelmetrics "idempotency-gateway/internal/infrastructure/metrics/otel"
 	redisnotifier "idempotency-gateway/internal/infrastructure/notifier/redis"
 	"idempotency-gateway/internal/infrastructure/repository/postgres"
-	transporthttp "idempotency-gateway/internal/transport/http"
+	healthtransport "idempotency-gateway/internal/transport/http/health-service"
+	idempotencytransport "idempotency-gateway/internal/transport/http/idempotency-service"
 	"idempotency-gateway/pkg/telemetry"
 
 	"github.com/jonboulle/clockwork"
@@ -72,23 +73,39 @@ func (a *App) Run(ctx context.Context) error {
 		return fmt.Errorf("parse upstream url: %w", err)
 	}
 
-	handler := transporthttp.NewHandler(
+	idempotencyHandler := idempotencytransport.NewHandler(
 		decorated,
-		health,
-		transporthttp.NewSingleHostReverseProxy(upstreamURL),
+		idempotencytransport.NewSingleHostReverseProxy(upstreamURL),
 		tel.Logger,
 	)
 
-	server := &http.Server{
+	healthHandler := healthtransport.NewHandler(
+		health,
+		tel.Logger,
+	)
+
+	idempotencyServer := &http.Server{
 		Addr:    cfg.HTTP.Addr,
-		Handler: handler,
+		Handler: idempotencyHandler,
 	}
 
-	errCh := make(chan error, 1)
+	healthServer := &http.Server{
+		Addr:    cfg.HTTP.HealthAddr,
+		Handler: healthHandler,
+	}
+
+	errCh := make(chan error, 2)
 	go func() {
-		tel.Logger.InfoContext(ctx, "starting http server", "addr", server.Addr)
-		if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+		tel.Logger.InfoContext(ctx, "starting http server", "addr", idempotencyServer.Addr)
+		if err := idempotencyServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 			errCh <- fmt.Errorf("http server: %w", err)
+		}
+	}()
+
+	go func() {
+		tel.Logger.InfoContext(ctx, "starting health http server", "addr", healthServer.Addr)
+		if err := healthServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			errCh <- fmt.Errorf("health http server: %w", err)
 		}
 	}()
 
@@ -104,8 +121,12 @@ func (a *App) Run(ctx context.Context) error {
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
 	defer cancel()
 
-	if err := server.Shutdown(shutdownCtx); err != nil {
+	if err := idempotencyServer.Shutdown(shutdownCtx); err != nil {
 		return fmt.Errorf("http server shutdown: %w", err)
+	}
+
+	if err := healthServer.Shutdown(shutdownCtx); err != nil {
+		return fmt.Errorf("health http server shutdown: %w", err)
 	}
 
 	if err := tel.Shutdown(shutdownCtx); err != nil {

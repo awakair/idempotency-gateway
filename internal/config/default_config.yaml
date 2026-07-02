@@ -1,5 +1,6 @@
 http:
   addr: ":8080"
+  health_addr: ":8081"
   upstream_url: ""
 
 idempotency_service:
