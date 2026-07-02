@@ -1,12 +1,15 @@
-.PHONY: generate test-unit test-acceptance test-all
+.PHONY: generate test-unit test-integration test-acceptance test-all
 
 generate:
 	go generate ./...
 
 test-unit: generate
-	go test $(shell go list ./... | grep -v '^idempotency-gateway/tests/acceptance')
+	go test -tags=unit ./...
 
-test-acceptance:
-	ginkgo -v ./tests/acceptance/...
+test-integration: generate
+	go test -tags=integration ./...
 
-test-all: test-unit test-acceptance
+test-acceptance: generate
+	go test -v -tags=acceptance ./...
+
+test-all: test-unit test-integration test-acceptance

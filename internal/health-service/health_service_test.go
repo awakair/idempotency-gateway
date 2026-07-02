@@ -1,3 +1,5 @@
+//go:build unit
+
 package healthservice_test
 
 import (

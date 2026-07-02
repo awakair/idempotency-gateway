@@ -49,7 +49,7 @@ func (r *repository) GetOrCreate(ctx context.Context, record domain.Record) (dom
 		record.Meta.Key.Name,
 		record.Meta.Fingerprint,
 		string(record.Status),
-		nil,
+		record.Response.TakeOr(domain.Response{}).RawData,
 		record.CreatedAt,
 		record.Version,
 	)
